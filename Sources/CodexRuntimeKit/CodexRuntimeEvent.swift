@@ -119,6 +119,8 @@ public enum CodexRuntimeEvent: Sendable {
 	case assistantDelta(String)
 	case reasoningDelta(CodexReasoningDeltaPayload)
 	case tokenUsage(AgentContextUsage)
+	/// The same notification as `.tokenUsage`, with its turn and breakdown (Phase 3).
+	case turnTokenUsage(CodexTurnTokenUsage)
 	case turnStarted(turnID: String?)
 	case turnCompleted(turnID: String?, status: CodexTurnStatus)
 	case contextCompacted(turnID: String?)

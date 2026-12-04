@@ -17,7 +17,7 @@ final class CodexRuntimeKitPublicAPIContractTests: XCTestCase {
 	// values; removal or de-publicizing of any member is a compile error.
 	private typealias SessionFamily = (CodexSessionRef, CodexTurnStatus, CodexThreadSnapshot, CodexThreadSnapshot.RuntimeStatus)
 	private typealias ThreadGoalFamily = (CodexThreadGoal, CodexThreadGoalStatus)
-	private typealias EventFamily = (CodexRuntimeEvent, CodexReasoningDeltaPayload, CodexCommandExecutionRunningUpdate, CodexLivenessActivity, CodexErrorNotification)
+	private typealias EventFamily = (CodexRuntimeEvent, CodexReasoningDeltaPayload, CodexTokenBreakdown, CodexTurnTokenUsage, CodexCommandExecutionRunningUpdate, CodexLivenessActivity, CodexErrorNotification)
 	private typealias ClientVocabularyFamily = (CodexRemoteReasoningEffort, CodexRemoteModelUpgradeInfo, CodexRemoteModel, CodexServerNotification, CodexServerRequest, CodexClientError, CodexTransportTerminationReason, CodexRequestTimeoutPolicy)
 	private typealias JSONFamily = (CodexJSONValue, CodexJSONAccess)
 	private typealias ServerRequestFamily = (CodexServerRequestIssue, CodexChatgptAuthTokensRefreshRequest, CodexChatgptAuthTokensRefreshResponse, CodexChatgptAuthTokensRefreshHandler, CodexServerRequestRouting, CodexServerRequestParser)

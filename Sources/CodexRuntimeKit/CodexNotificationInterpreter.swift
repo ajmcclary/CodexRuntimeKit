@@ -577,6 +577,46 @@ public enum CodexNotificationInterpreter {
 		)
 	}
 
+	/// The token-usage update with its turn and input/output breakdown (Phase 3).
+	/// `parseTokenUsagePayload` is unchanged; this keeps what it drops.
+	public static func parseTurnTokenUsage(from params: [String: Any]) -> CodexTurnTokenUsage? {
+		guard let tokenUsage = tokenUsageObject(from: params) else { return nil }
+		let last = tokenBreakdown(from: usageBreakdown(in: tokenUsage, keys: ["last", "lastTokenUsage", "last_token_usage"]))
+		let total = tokenBreakdown(from: usageBreakdown(in: tokenUsage, keys: ["total", "totalTokenUsage", "total_token_usage"]))
+		let contextWindow =
+			CodexJSONAccess.intValue(tokenUsage["modelContextWindow"])
+			?? CodexJSONAccess.intValue(tokenUsage["model_context_window"])
+			?? CodexJSONAccess.intValue(tokenUsage["contextWindow"])
+			?? CodexJSONAccess.intValue(tokenUsage["context_window"])
+		guard last != nil || total != nil || contextWindow != nil else { return nil }
+		return CodexTurnTokenUsage(
+			turnID: notificationTurnID(from: params),
+			last: last,
+			total: total,
+			modelContextWindow: contextWindow
+		)
+	}
+
+	static func tokenBreakdown(from usage: [String: Any]?) -> CodexTokenBreakdown? {
+		guard let usage else { return nil }
+		func count(_ camel: String, _ snake: String) -> Int? {
+			CodexJSONAccess.intValue(usage[camel]) ?? CodexJSONAccess.intValue(usage[snake])
+		}
+		let input = count("inputTokens", "input_tokens")
+		let cached = count("cachedInputTokens", "cached_input_tokens")
+		let output = count("outputTokens", "output_tokens")
+		let reasoning = count("reasoningOutputTokens", "reasoning_output_tokens")
+		let total = usageTotalTokens(from: usage)
+		guard input != nil || cached != nil || output != nil || reasoning != nil || total != nil else { return nil }
+		return CodexTokenBreakdown(
+			inputTokens: input ?? 0,
+			cachedInputTokens: cached ?? 0,
+			outputTokens: output ?? 0,
+			reasoningOutputTokens: reasoning ?? 0,
+			totalTokens: total ?? 0
+		)
+	}
+
 	public static func tokenUsageObject(from params: [String: Any]) -> [String: Any]? {
 		if let tokenUsage = params["tokenUsage"] as? [String: Any] {
 			return tokenUsage
