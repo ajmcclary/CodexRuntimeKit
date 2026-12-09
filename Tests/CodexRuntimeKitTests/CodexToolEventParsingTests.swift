@@ -1,3 +1,4 @@
+import Synchronization
 import XCTest
 @testable import CodexRuntimeKit
 
@@ -128,5 +129,43 @@ final class CodexToolEventParsingTests: XCTestCase {
 		XCTAssertNotNil(a)
 		XCTAssertEqual(a, b)
 		XCTAssertNotEqual(a, normalizer.invocationID(from: "call_other"))
+	}
+
+	/// A host policy that matches its server name exactly, as provider server
+	/// keys are case-sensitive, and records every identifier it is asked about.
+	private final class CaseSensitivePolicy: CodexToolNamePolicy {
+		private let seen = Mutex<[String]>([])
+		var seenIdentifiers: [String] { seen.withLock { $0 } }
+		var mcpServerName: String { "RepoPrompt" }
+		func hasExplicitServerPrefix(_ rawName: String) -> Bool {
+			rawName.hasPrefix("mcp__RepoPrompt__")
+		}
+		func matchesServerIdentifier(_ rawValue: String?) -> Bool {
+			if let rawValue { seen.withLock { $0.append(rawValue) } }
+			return rawValue == "RepoPrompt"
+		}
+		func normalizeToolName(_ rawName: String) -> String { rawName }
+	}
+
+	// https://github.com/ajmcclary/CodexRuntimeKit/issues/1
+	func testServerIdentifierReachesPolicyAsConfigured() {
+		let policy = CaseSensitivePolicy()
+		let normalizer = CodexToolEventNormalizer(toolNamePolicy: policy)
+		let candidate: [String: Any] = [
+			"name": "read_file",
+			"serverName": "  RepoPrompt "
+		]
+		XCTAssertEqual(normalizer.normalizedToolName(from: candidate), "mcp__RepoPrompt__read_file")
+		XCTAssertEqual(policy.seenIdentifiers, ["RepoPrompt"])
+	}
+
+	func testMCPPrefixMatchStaysCaseInsensitive() {
+		let policy = CaseSensitivePolicy()
+		let normalizer = CodexToolEventNormalizer(toolNamePolicy: policy)
+		let candidate: [String: Any] = [
+			"name": "read_file",
+			"toolName": "mcp__repoprompt__read_file"
+		]
+		XCTAssertEqual(normalizer.normalizedToolName(from: candidate), "mcp__RepoPrompt__read_file")
 	}
 }

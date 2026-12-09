@@ -960,15 +960,17 @@ extension CodexToolEventNormalizer {
 		]
 		for key in identifyingKeys {
 			guard let value = candidate[key] as? String else { continue }
-			let lowered = value.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-			if lowered.isEmpty { continue }
-			if lowered.hasPrefix(mcpPrefix) {
+			let trimmed = value.trimmingCharacters(in: .whitespacesAndNewlines)
+			if trimmed.isEmpty { continue }
+			// Only the `mcp__<server>__` prefix check is case-insensitive; the
+			// policy sees the identifier as the provider sent it (issue #1).
+			if trimmed.lowercased().hasPrefix(mcpPrefix) {
 				return true
 			}
 			if key == "server" || key == "serverName" || key == "server_name"
 				|| key == "mcpServer" || key == "mcp_server" || key == "mcpServerName" || key == "mcp_server_name"
 				|| key == "toolNamespace" || key == "tool_namespace" || key == "provider" || key == "namespace" || key == "origin" {
-				if toolNamePolicy.matchesServerIdentifier(lowered) {
+				if toolNamePolicy.matchesServerIdentifier(trimmed) {
 					return true
 				}
 			}
