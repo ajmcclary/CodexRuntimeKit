@@ -462,7 +462,8 @@ public enum CodexNotificationInterpreter {
 			message: message,
 			willRetry: willRetry,
 			threadID: threadID,
-			turnID: turnID
+			turnID: turnID,
+			errorInfo: parseErrorInfo(errorObject["codexErrorInfo"])
 		)
 	}
 

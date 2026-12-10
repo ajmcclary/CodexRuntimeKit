@@ -101,17 +101,21 @@ public struct CodexErrorNotification: Sendable, Equatable {
 	public let willRetry: Bool
 	public let threadID: String?
 	public let turnID: String?
+	/// `codexErrorInfo` (Phase 7d), e.g. `usageLimitExceeded`.
+	public let errorInfo: String?
 
 	public init(
 		message: String,
 		willRetry: Bool,
 		threadID: String?,
-		turnID: String?
+		turnID: String?,
+		errorInfo: String? = nil
 	) {
 		self.message = message
 		self.willRetry = willRetry
 		self.threadID = threadID
 		self.turnID = turnID
+		self.errorInfo = errorInfo
 	}
 }
 
@@ -134,6 +138,8 @@ public enum CodexRuntimeEvent: Sendable {
 	case commandExecutionRunning(CodexCommandExecutionRunningUpdate)
 	case livenessActivity(CodexLivenessActivity)
 	case errorNotification(CodexErrorNotification)
+	/// `account/rateLimits/updated` (Phase 7d).
+	case rateLimits(CodexRateLimitSnapshot)
 	case error(String)
 	case system(String)
 }
