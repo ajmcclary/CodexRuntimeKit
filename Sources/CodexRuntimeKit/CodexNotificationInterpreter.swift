@@ -604,6 +604,7 @@ public enum CodexNotificationInterpreter {
 		}
 		let input = count("inputTokens", "input_tokens")
 		let cached = count("cachedInputTokens", "cached_input_tokens")
+		let cacheWrite = count("cacheWriteInputTokens", "cache_write_input_tokens")
 		let output = count("outputTokens", "output_tokens")
 		let reasoning = count("reasoningOutputTokens", "reasoning_output_tokens")
 		let total = usageTotalTokens(from: usage)
@@ -613,7 +614,9 @@ public enum CodexNotificationInterpreter {
 			cachedInputTokens: cached ?? 0,
 			outputTokens: output ?? 0,
 			reasoningOutputTokens: reasoning ?? 0,
-			totalTokens: total ?? 0
+			totalTokens: total ?? 0,
+			isCachedInputReported: cached != nil,
+			cacheWriteInputTokens: cacheWrite
 		)
 	}
 

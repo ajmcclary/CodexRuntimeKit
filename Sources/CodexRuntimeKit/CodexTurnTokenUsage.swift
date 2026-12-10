@@ -11,13 +11,28 @@ public struct CodexTokenBreakdown: Equatable, Sendable {
 	public let outputTokens: Int
 	public let reasoningOutputTokens: Int
 	public let totalTokens: Int
+	/// False when the payload carried no cached-input key: cached input was not
+	/// reported, which is not the same as a reported 0 (Phase 7b).
+	public let isCachedInputReported: Bool
+	/// Cache writes (`cacheWriteInputTokens`), or nil when the payload carried none.
+	public let cacheWriteInputTokens: Int?
 
-	public init(inputTokens: Int, cachedInputTokens: Int, outputTokens: Int, reasoningOutputTokens: Int, totalTokens: Int) {
+	public init(
+		inputTokens: Int,
+		cachedInputTokens: Int,
+		outputTokens: Int,
+		reasoningOutputTokens: Int,
+		totalTokens: Int,
+		isCachedInputReported: Bool = true,
+		cacheWriteInputTokens: Int? = nil
+	) {
 		self.inputTokens = Self.bounded(inputTokens)
 		self.cachedInputTokens = Self.bounded(cachedInputTokens)
 		self.outputTokens = Self.bounded(outputTokens)
 		self.reasoningOutputTokens = Self.bounded(reasoningOutputTokens)
 		self.totalTokens = Self.bounded(totalTokens)
+		self.isCachedInputReported = isCachedInputReported
+		self.cacheWriteInputTokens = cacheWriteInputTokens.map(Self.bounded)
 	}
 
 	static func bounded(_ raw: Int) -> Int {

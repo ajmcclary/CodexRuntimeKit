@@ -33,7 +33,7 @@ final class CodexTurnTokenUsageTests: XCTestCase {
 		let usage = try XCTUnwrap(CodexNotificationInterpreter.parseTurnTokenUsage(from: params))
 		XCTAssertEqual(usage.turnID, "t-2")
 		XCTAssertEqual(usage.last, CodexTokenBreakdown(inputTokens: 7, cachedInputTokens: 1, outputTokens: 3, reasoningOutputTokens: 2, totalTokens: 10))
-		XCTAssertEqual(usage.total, CodexTokenBreakdown(inputTokens: 70, cachedInputTokens: 0, outputTokens: 30, reasoningOutputTokens: 0, totalTokens: 100))
+		XCTAssertEqual(usage.total, CodexTokenBreakdown(inputTokens: 70, cachedInputTokens: 0, outputTokens: 30, reasoningOutputTokens: 0, totalTokens: 100, isCachedInputReported: false))
 		XCTAssertEqual(usage.modelContextWindow, 1000)
 	}
 
