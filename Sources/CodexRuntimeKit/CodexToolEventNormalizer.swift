@@ -5,14 +5,21 @@ import Synchronization
 /// need, injected so CodexRuntimeCore stays free of both the app's helper
 /// types and its product vocabulary. RepoPrompt specifics live solely in the
 /// app-side adapter (MCPIntegrationHelperToolNamePolicy).
+///
+/// Requirements are called synchronously while parsing, on the caller's
+/// isolation. Answer from memory rather than doing I/O.
 public protocol CodexToolNamePolicy: Sendable {
 	/// The MCP server name whose tools the host application treats as its own.
+	/// It becomes the `<server>` in emitted `mcp__<server>__<tool>` names.
 	var mcpServerName: String { get }
 	/// Whether the raw tool name already carries an explicit server prefix.
 	func hasExplicitServerPrefix(_ rawName: String) -> Bool
 	/// Whether a server identifier from the wire refers to the host's server.
+	/// The value is trimmed but keeps its original case.
 	func matchesServerIdentifier(_ rawValue: String?) -> Bool
-	/// Canonicalizes a raw tool name for the host's server.
+	/// Canonicalizes a raw tool name for the host's server. `rawName` may still
+	/// carry a server prefix; strip it here, because the parser always adds
+	/// `mcp__<server>__` in front of the returned name.
 	func normalizeToolName(_ rawName: String) -> String
 }
 
@@ -25,10 +32,15 @@ public protocol CodexToolNamePolicy: Sendable {
 /// - command-family mirror state (`commandExecutionMirrorStateByItemID`)
 /// - emitted-event deduplication (`emittedToolEventDedupKeys`)
 ///
-/// Synchronous and caller-isolated: the controller owns the instance and calls
-/// it from its own isolation; nothing here suspends. The clock is injected so
-/// mirror-state TTL pruning is testable. Reset operations are explicit so the
-/// lifecycle semantics stay visible at call sites:
+/// Keep one instance per Codex session, and call it synchronously; nothing here
+/// suspends. Each access to the correlation state is locked, so sharing the
+/// instance is memory-safe, but a parser can read and then write that state in
+/// separate steps. Feed one session's notifications in arrival order, from one
+/// isolation, or concurrent deltas for the same item can lose output.
+///
+/// The clock is injected so mirror-state TTL pruning is testable. Reset
+/// operations are explicit so the lifecycle semantics stay visible at call
+/// sites:
 ///
 /// - `resetForTurnBoundary` — turn started/completed clears dedup keys only.
 /// - `resetMirrorForBinding` — binding begin/cancel clears mirror state only.
@@ -40,11 +52,18 @@ public protocol CodexToolNamePolicy: Sendable {
 /// and Payloads extensions); AgentChatItem projection, persisted-rollout
 /// reconciliation, and transcript concerns stay app-side.
 public final class CodexToolEventNormalizer: Sendable {
+	/// What is known so far about one in-flight file change. The parsers keep it
+	/// current; hosts normally only read it.
 	public struct FileChangeStreamState: Sendable {
+		/// The item ID exactly as it appeared on the wire.
 		public let itemID: String
 		public let invocationID: UUID?
+		/// A summary of the changed paths, or `nil` if no usable change was reported.
 		public var argsJSON: String?
+		/// The most recent result payload, which later output deltas build on.
 		public var latestResultJSON: String?
+		/// Sanitized output so far, limited to its tail as described by
+		/// ``CodexToolEventNormalizer/cappedRunningOutput(_:)``.
 		public var accumulatedOutput: String
 		public var status: String
 
@@ -65,8 +84,15 @@ public final class CodexToolEventNormalizer: Sendable {
 		}
 	}
 
+	/// The two notification families that can describe the same command.
+	///
+	/// Codex may report one command through both. Passing each event's family to
+	/// ``shouldAcceptCommandExecutionEvent(itemID:family:now:)`` keeps whichever
+	/// family arrived first and rejects its mirror.
 	public enum CommandExecutionEventFamily: Sendable {
+		/// `codex/event/exec_command_*` notifications.
 		case raw
+		/// `item/*` notifications carrying a `commandExecution` item.
 		case normalized
 	}
 
@@ -104,6 +130,14 @@ public final class CodexToolEventNormalizer: Sendable {
 
 	private let state = Mutex(State())
 
+	/// Creates a normalizer with no correlation state.
+	///
+	/// - Parameters:
+	///   - toolNamePolicy: Decides which MCP tools belong to the host's server.
+	///   - clock: The time source for expiring command-family records.
+	///   - debugLog: Receives a message producer. Call it only when logging is
+	///     enabled; the message isn't built otherwise. Messages can include tool
+	///     names and status words from the wire. The default discards them.
 	public init(
 		toolNamePolicy: CodexToolNamePolicy,
 		clock: @escaping @Sendable () -> Date = { Date() },
@@ -122,6 +156,11 @@ public final class CodexToolEventNormalizer: Sendable {
 
 	// MARK: - Emitted-event deduplication
 
+	/// The identity used to recognize repeated tool events.
+	///
+	/// A nonblank `itemID` is used alone, trimmed. Without one, the key combines
+	/// the name, arguments and result, so two identical calls that lack IDs share
+	/// a key.
 	public func toolDedupKey(
 		itemID: String?,
 		toolName: String,
@@ -136,6 +175,14 @@ public final class CodexToolEventNormalizer: Sendable {
 		return "\(toolName)|\(argsPart)|\(resultPart)"
 	}
 
+	/// Records `key`, returning `true` only the first time it is seen since the
+	/// last reset. Emit the event only on `true`.
+	///
+	/// A call and its result carry the same `dedupKey` when the item has an ID,
+	/// so prefix the key with the phase (`"call:…"`, `"result:…"`) or the result
+	/// is mistaken for a repeat. Don't gate running output on this: every delta
+	/// for an item has the same key.
+	///
 	/// Was a `contains` test followed by a separate `insert`, so two emitters
 	/// racing on one key could both believe they were first and emit the tool
 	/// event twice. `insert(_:).inserted` makes it one locked operation.
@@ -145,6 +192,20 @@ public final class CodexToolEventNormalizer: Sendable {
 
 	// MARK: - Command-family mirror acceptance
 
+	/// Whether to process a command event, or drop it as the other family's
+	/// mirror of a command already being tracked.
+	///
+	/// An accepted event records its family for the item. Events with a missing
+	/// or blank `itemID` can't be correlated and are always accepted.
+	/// ``parseToolLifecycleEvent(method:params:)`` makes this check itself for
+	/// `.normalized` events. The `parseExecCommand…` methods don't, so check
+	/// `.raw` events before calling them.
+	///
+	/// - Parameters:
+	///   - itemID: The command's item or call ID.
+	///   - family: The family this event arrived through.
+	///   - overrideNow: Overrides the injected clock. A record expires after 30 minutes
+	///     without an accepted event.
 	public func shouldAcceptCommandExecutionEvent(
 		itemID: String?,
 		family: CommandExecutionEventFamily,
@@ -195,10 +256,12 @@ public final class CodexToolEventNormalizer: Sendable {
 
 	// MARK: - File-change stream state
 
+	/// The tracked state for an in-flight file change, or `nil` if it is unknown or complete.
 	public func fileChangeState(for itemID: String) -> FileChangeStreamState? {
 		state.withLock { $0.fileChangeStateByItemID[itemID] }
 	}
 
+	/// Whether the file change completed and hasn't been restarted or reset since.
 	public func isFileChangeTerminal(_ itemID: String) -> Bool {
 		state.withLock { $0.terminalFileChangeItemIDs.contains(itemID) }
 	}
@@ -221,20 +284,26 @@ public final class CodexToolEventNormalizer: Sendable {
 		}
 	}
 
+	/// Replaces an item's stream state without clearing a terminal marker. Use
+	/// ``fileChangeStreamStarted(_:)`` to reopen a completed item.
 	public func updateFileChangeState(_ state: FileChangeStreamState) {
 		self.state.withLock { $0.fileChangeStateByItemID[state.itemID] = state }
 	}
 
 	// MARK: - Lifecycle resets
 
+	/// Forgets emitted keys. Call when a turn starts or completes.
 	public func resetForTurnBoundary() {
 		state.withLock { $0.emittedToolEventDedupKeys.removeAll(keepingCapacity: true) }
 	}
 
+	/// Forgets which family owns each command. Call when a thread binding begins or is cancelled.
 	public func resetMirrorForBinding() {
 		state.withLock { $0.commandExecutionMirrorStateByItemID.removeAll(keepingCapacity: true) }
 	}
 
+	/// Forgets file-change and command-family state, but keeps emitted keys.
+	/// Call when restoring a thread from a snapshot.
 	public func resetForThreadRestore() {
 		state.withLock {
 			$0.fileChangeStateByItemID.removeAll(keepingCapacity: true)
@@ -243,6 +312,7 @@ public final class CodexToolEventNormalizer: Sendable {
 		}
 	}
 
+	/// Clears all correlation state. Call at shutdown.
 	public func resetAll() {
 		state.withLock {
 			$0.fileChangeStateByItemID.removeAll(keepingCapacity: false)

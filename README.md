@@ -121,6 +121,58 @@ let overloaded = CodexClientError.rpcError(
 let delay = CodexBackoffPolicy.default.retryDelay(for: overloaded, attempt: 1)  // 1.0 seconds
 ```
 
+### Tool events
+
+`CodexToolEventNormalizer` turns item notifications into tool calls and results. Create one per
+session and give it your MCP server's naming rules.
+
+```swift
+import CodexRuntimeKit
+
+struct HostToolNames: CodexToolNamePolicy {
+    let mcpServerName = "example"
+    func hasExplicitServerPrefix(_ rawName: String) -> Bool { rawName.hasPrefix("mcp__example__") }
+    func matchesServerIdentifier(_ rawValue: String?) -> Bool { rawValue == mcpServerName }
+    func normalizeToolName(_ rawName: String) -> String {
+        hasExplicitServerPrefix(rawName) ? String(rawName.dropFirst("mcp__example__".count)) : rawName
+    }
+}
+
+let normalizer = CodexToolEventNormalizer(toolNamePolicy: HostToolNames())
+let method = "item/completed"
+let params: [String: Any] = [
+    "threadId": "thr_1", "turnId": "turn_7",
+    "item": [
+        "id": "call_42", "type": "commandExecution", "command": "swift test",
+        "status": "failed", "exitCode": 1, "aggregatedOutput": "1 test failed"
+    ]
+]
+
+if case .result(let name, _, _, let resultJSON, let isError, let dedupKey)? =
+    normalizer.parseToolLifecycleEvent(method: method, params: params) {
+    // A call and its result share a dedupKey, so add the phase.
+    if normalizer.markToolEventEmitted(key: "result:\(dedupKey)") {
+        print(name, isError as Any, dedupKey)  // bash Optional(true) call_42
+        print(resultJSON)  // JSON with status "failed", exitCode 1 and the output
+    }
+} else if let activity = CodexNotificationInterpreter.parseLivenessActivity(
+    method: method, params: params) {
+    print(activity.kind, activity.itemID ?? "no item ID")
+}
+```
+
+What happens when the item is less tidy:
+
+| Item | Result |
+| --- | --- |
+| `aggregatedOutput` missing, or not a string | The event is still returned, without that field. Another output field such as `stdout` is used if present. |
+| Unknown `type`, with a `name` | A tool event with that name. A completion with no result field carries the whole item in `resultJSON`. |
+| Unknown `type`, no `name` | `nil`. `parseLivenessActivity` reports `.unknownScoped` with the thread, turn and item IDs. |
+| `type` is `mcpToolCall` | `nil`. Use `parseRawMCPToolLifecycleEvent` with the `codex/event/mcp_tool_call_begin` and `…_end` notifications. |
+
+`isError` is `nil` when the outcome is unknown. A completed command or file change that reports
+no status or exit code currently comes back as `false`.
+
 ## Requirements
 
 - Swift tools 6.0, Swift 6 language mode with strict concurrency; built with Xcode 27.
