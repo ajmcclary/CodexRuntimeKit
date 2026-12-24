@@ -410,6 +410,34 @@ public enum CodexServerRequestParser {
 			details: details
 		)
 	}
+
+	// MARK: - Elicitation fields
+
+	/// The first match in the request body or one of its envelopes, outermost
+	/// first. Other nested objects, such as the schema, aren't searched.
+	private static func elicitationString(in params: [String: Any], keys: [String]) -> String? {
+		for object in CodexNotificationInterpreter.notificationEnvelopeDictionaries(from: params) {
+			let usable = object.filter { CodexJSONAccess.stringScalarValue(from: $0.value) != nil }
+			if let value = CodexJSONAccess.firstString(in: usable, keys: keys) {
+				return value
+			}
+		}
+		return nil
+	}
+
+	/// Like `elicitationString`, for a value that is itself an object, a list or
+	/// a string.
+	private static func elicitationJSON(in params: [String: Any], keys: [String]) -> String? {
+		let normalizedKeys = Set(keys.map(CodexJSONAccess.normalizeApprovalKey))
+		for object in CodexNotificationInterpreter.notificationEnvelopeDictionaries(from: params) {
+			let fields = object.filter { normalizedKeys.contains(CodexJSONAccess.normalizeApprovalKey($0.key)) }
+			if let value = CodexJSONAccess.firstJSONString(in: fields, keys: keys) {
+				return value
+			}
+		}
+		return nil
+	}
+
 	public static func parseMCPElicitationRequest(
 		requestID: CodexAppServerRequestID,
 		method: String,
@@ -421,33 +449,33 @@ public enum CodexServerRequestParser {
 			return nil
 		}
 		let threadID = CodexNotificationInterpreter.notificationThreadID(from: params)
-			?? CodexJSONAccess.firstString(in: params, keys: ["threadId", "thread_id", "thread", "conversationId", "conversation_id"])
+			?? elicitationString(in: params, keys: ["threadId", "thread_id", "thread", "conversationId", "conversation_id"])
 			?? activeThreadID
 			?? "thread:\(requestID.displayValue)"
 		let turnID = CodexNotificationInterpreter.notificationTurnID(from: params)
-			?? CodexJSONAccess.firstString(in: params, keys: ["turnId", "turn_id", "turn"])
+			?? elicitationString(in: params, keys: ["turnId", "turn_id", "turn"])
 			?? currentTurnID
 			?? "turn:\(requestID.displayValue)"
 		let itemID = CodexNotificationInterpreter.notificationItemID(from: params)
-			?? CodexJSONAccess.firstString(in: params, keys: ["itemId", "item_id", "item", "callId", "call_id", "invocationId", "invocation_id"])
+			?? elicitationString(in: params, keys: ["itemId", "item_id", "item", "callId", "call_id", "invocationId", "invocation_id"])
 			?? "item:\(requestID.displayValue)"
-		let serverName = CodexJSONAccess.firstString(
+		let serverName = elicitationString(
 			in: params,
 			keys: ["server", "serverName", "server_name", "mcpServer", "mcp_server", "mcpServerName", "mcp_server_name"]
 		)
-		let toolName = CodexJSONAccess.firstString(
+		let toolName = elicitationString(
 			in: params,
 			keys: ["tool", "toolName", "tool_name", "name"]
 		)
-		let title = CodexJSONAccess.firstString(in: params, keys: ["title"])
+		let title = elicitationString(in: params, keys: ["title"])
 			?? "MCP Elicitation Requested"
-		let prompt = CodexJSONAccess.firstString(in: params, keys: ["prompt", "reason", "description"])
-		let message = CodexJSONAccess.firstString(in: params, keys: ["message"])
-		let schemaJSON = CodexJSONAccess.firstJSONString(
+		let prompt = elicitationString(in: params, keys: ["prompt", "reason", "description"])
+		let message = elicitationString(in: params, keys: ["message"])
+		let schemaJSON = elicitationJSON(
 			in: params,
 			keys: ["schema", "contentSchema", "content_schema", "requestedSchema", "requested_schema"]
 		)
-		let defaultContentJSON = CodexJSONAccess.firstJSONString(
+		let defaultContentJSON = elicitationJSON(
 			in: params,
 			keys: ["defaultContent", "default_content", "content"]
 		)
