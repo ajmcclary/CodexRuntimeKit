@@ -70,6 +70,41 @@ final class CodexToolEventParsingTests: XCTestCase {
 		)
 	}
 
+	func testFileChangeTypeInsideArgumentsDoesNotReclassifyTool() throws {
+		let normalizer = makeNormalizer()
+		let item: [String: Any] = [
+			"id": "call-1",
+			"name": "lookup",
+			"arguments": ["type": "fileChange"]
+		]
+		let started = normalizer.parseToolLifecycleEvent(method: "item/started", params: ["item": item])
+		guard case .call(let name, _, let argsJSON, _)? = started else {
+			return XCTFail("expected call event")
+		}
+		XCTAssertEqual(name, "lookup")
+		XCTAssertEqual(CodexJSONAccess.object(from: argsJSON)?["type"] as? String, "fileChange")
+
+		let completed = normalizer.parseToolLifecycleEvent(method: "item/completed", params: ["item": item])
+		guard case .result(let resultName, _, _, _, _, _)? = completed else {
+			return XCTFail("expected result event")
+		}
+		XCTAssertEqual(resultName, "lookup")
+		XCTAssertFalse(normalizer.isFileChangeTerminal("call-1"))
+	}
+
+	func testFileChangeTypeOnItemStillParsesAsApplyPatch() {
+		for typeKey in ["type", "itemType", "item_type"] {
+			let event = makeNormalizer().parseToolLifecycleEvent(
+				method: "item/started",
+				params: ["item": ["id": "fc-1", typeKey: "fileChange"]]
+			)
+			guard case .call(let name, _, _, _)? = event else {
+				return XCTFail("expected call event for \(typeKey)")
+			}
+			XCTAssertEqual(name, "apply_patch")
+		}
+	}
+
 	func testFileChangeOutputDeltaSuppressedAfterTerminal() {
 		let normalizer = makeNormalizer()
 		let deltaParams: [String: Any] = [

@@ -724,7 +724,12 @@ extension CodexToolEventNormalizer {
 		let isStarted = Self.isItemLifecycleStartedMethod(lowerMethod)
 		let isCompleted = Self.isItemLifecycleCompletedMethod(lowerMethod)
 		guard isStarted || isCompleted else { return nil }
-		guard let candidate = toolItemCandidates(from: params).first(where: { CodexNotificationInterpreter.candidateLooksLikeFileChange($0) }) else {
+		// Read only the candidate's own type. A recursive lookup would also match
+		// a `type` inside another tool's arguments.
+		guard let candidate = toolItemCandidates(from: params).first(where: {
+			let typeRaw = normalizedTypeString(from: $0)
+			return typeRaw.contains("filechange") || typeRaw.contains("file_change")
+		}) else {
 			return nil
 		}
 		let itemID = stringValue(from: candidate, keys: ["id", "itemId", "item_id"])
