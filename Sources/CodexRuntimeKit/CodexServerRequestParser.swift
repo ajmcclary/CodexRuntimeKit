@@ -66,7 +66,6 @@ public enum CodexServerRequestParser {
 		currentTurnID: String?
 	) -> AgentRequestUserInputRequest? {
 		let explicitThreadID = CodexNotificationInterpreter.notificationThreadID(from: params)
-			?? CodexJSONAccess.firstString(in: params, keys: ["thread"])
 		if let activeThreadID, let explicitThreadID, explicitThreadID != activeThreadID {
 			return nil
 		}
@@ -144,7 +143,6 @@ public enum CodexServerRequestParser {
 		currentTurnID: String?
 	) -> AgentPermissionsRequest? {
 		let explicitThreadID = CodexNotificationInterpreter.notificationThreadID(from: params)
-			?? CodexJSONAccess.firstString(in: params, keys: ["thread"])
 		if let activeThreadID, let explicitThreadID, explicitThreadID != activeThreadID {
 			return nil
 		}
@@ -220,7 +218,6 @@ public enum CodexServerRequestParser {
 		currentTurnID: String?
 	) -> AgentApprovalRequest? {
 		let explicitThreadID = CodexNotificationInterpreter.notificationThreadID(from: params)
-			?? CodexJSONAccess.firstString(in: params, keys: ["thread"])
 		if let activeThreadID, let explicitThreadID, explicitThreadID != activeThreadID {
 			return nil
 		}

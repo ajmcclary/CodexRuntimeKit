@@ -83,22 +83,22 @@ public enum CodexNotificationInterpreter {
 		let itemIDKeys = ["id", "itemId", "item_id", "itemID", "callId", "call_id", "invocationId", "invocation_id"]
 		for candidate in notificationEnvelopeDictionaries(from: params) {
 			if let item = candidate["item"] as? [String: Any],
-				let itemID = CodexJSONAccess.firstString(in: item, keys: itemIDKeys) {
+				let itemID = ownItemID(in: item, keys: itemIDKeys) {
 				return itemID
 			}
 			if let request = candidate["request"] as? [String: Any] {
 				if let item = request["item"] as? [String: Any],
-					let itemID = CodexJSONAccess.firstString(in: item, keys: itemIDKeys) {
+					let itemID = ownItemID(in: item, keys: itemIDKeys) {
 					return itemID
 				}
-				if let itemID = CodexJSONAccess.firstString(
+				if let itemID = ownItemID(
 					in: request,
 					keys: ["itemId", "item_id", "itemID", "callId", "call_id", "invocationId", "invocation_id"]
 				) {
 					return itemID
 				}
 			}
-			if let itemID = CodexJSONAccess.firstString(
+			if let itemID = ownItemID(
 				in: candidate,
 				keys: ["itemId", "item_id", "itemID", "callId", "call_id", "invocationId", "invocation_id"]
 			) {
@@ -165,6 +165,13 @@ public enum CodexNotificationInterpreter {
 		}
 		candidates.append(params)
 		return candidates
+	}
+
+	/// The first match among the object's own fields. Other nested objects can
+	/// hold unrelated IDs, so they aren't searched.
+	private static func ownItemID(in object: [String: Any], keys: [String]) -> String? {
+		let usable = object.filter { CodexJSONAccess.stringScalarValue(from: $0.value) != nil }
+		return CodexJSONAccess.firstString(in: usable, keys: keys)
 	}
 
 	public static func normalizedExternalToolName(_ raw: String?) -> String? {
