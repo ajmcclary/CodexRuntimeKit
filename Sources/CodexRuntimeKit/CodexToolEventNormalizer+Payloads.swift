@@ -7,14 +7,21 @@ import Foundation
 // app-side. Bodies unchanged apart from CodexJSONAccess qualification.
 
 extension CodexToolEventNormalizer {
+	/// How much running output is kept, in Swift `Character`s rather than bytes.
 	public static let maxRunningAggregatedOutputCharacters = 24_000
+	/// Placed before the kept output when earlier output was dropped.
 	public static let runningOutputTruncationMarker = "\n...(output truncated)...\n"
 
+	/// Building blocks for editing a decoded `commandExecution` payload in place.
+	/// Most hosts want the whole-payload functions, such as
+	/// ``CodexToolEventNormalizer/withCommandExecutionRunningStatus(raw:processID:appendOutput:)``.
 	public enum CommandExecutionPayloadHelper {
+		/// The decoded object, or an empty one when `raw` isn't a JSON object.
 		public static func object(from raw: String?) -> [String: Any] {
 			CodexJSONAccess.object(from: raw) ?? [:]
 		}
 
+		/// Keeps non-JSON `raw` text as output when decoding it left `object` empty.
 		public static func seedAggregatedOutputIfNeeded(object: inout [String: Any], raw: String?) {
 			guard object.isEmpty,
 				let raw = raw?.trimmingCharacters(in: .whitespacesAndNewlines),
@@ -24,6 +31,8 @@ extension CodexToolEventNormalizer {
 			object["aggregatedOutput"] = sanitizedRaw
 		}
 
+		/// Sets the status to `running` and removes exit codes. A nonempty
+		/// `processID` replaces the payload's own.
 		public static func markRunning(object: inout [String: Any], processID: String?) {
 			object["type"] = (CodexJSONAccess.string(object, key: "type")?.isEmpty == false)
 				? object["type"]
@@ -44,6 +53,7 @@ extension CodexToolEventNormalizer {
 			object.removeValue(forKey: "process_id")
 		}
 
+		/// Appends sanitized output, keeping the tail when it grows past the cap.
 		public static func mergeAggregatedOutput(object: inout [String: Any], appendOutput: String?) {
 			var aggregatedOutput =
 				CodexJSONAccess.string(object, key: "aggregatedOutput")
@@ -67,6 +77,8 @@ extension CodexToolEventNormalizer {
 			object.removeValue(forKey: "aggregated_output")
 		}
 
+		/// The first nonblank output field, sanitized, in
+		/// ``CodexToolEventNormalizer/commandExecutionOutputKeys`` order.
 		public static func outputText(from object: [String: Any]) -> String? {
 			for key in CodexToolEventNormalizer.commandExecutionOutputKeys {
 				if let value = CodexJSONAccess.string(object, key: key) {
@@ -80,6 +92,7 @@ extension CodexToolEventNormalizer {
 			return nil
 		}
 
+		/// Sanitizes every output field, returning whether any changed.
 		public static func sanitizeOutputFields(in object: inout [String: Any]) -> Bool {
 			var didChange = false
 			for key in CodexToolEventNormalizer.commandExecutionOutputKeys {
@@ -92,6 +105,7 @@ extension CodexToolEventNormalizer {
 			return didChange
 		}
 
+		/// Compact JSON, or `nil` when the object holds a value JSON can't represent.
 		public static func encodeJSONObject(_ object: [String: Any]) -> String? {
 			guard JSONSerialization.isValidJSONObject(object),
 				let data = try? JSONSerialization.data(withJSONObject: object, options: []),
@@ -109,6 +123,12 @@ extension CodexToolEventNormalizer {
 		}
 	}
 
+	/// A copy of a command payload marked as running, with output appended.
+	///
+	/// - Parameters:
+	///   - raw: The previous payload. Text that isn't JSON is kept as output.
+	///   - processID: Replaces the payload's process ID when nonempty.
+	///   - appendOutput: New output only, not the full transcript.
 	public static func withCommandExecutionRunningStatus(
 		raw: String?,
 		processID: String?,
@@ -122,6 +142,9 @@ extension CodexToolEventNormalizer {
 			?? (raw ?? "{\"type\":\"commandExecution\",\"status\":\"running\"}")
 	}
 
+	/// Limits running output to its last ``maxRunningAggregatedOutputCharacters``.
+	///
+	/// The truncation marker is added on top of that limit.
 	public static func cappedRunningOutput(_ raw: String) -> String {
 		guard raw.count > maxRunningAggregatedOutputCharacters else { return raw }
 		let suffix = String(raw.suffix(maxRunningAggregatedOutputCharacters))
@@ -131,6 +154,8 @@ extension CodexToolEventNormalizer {
 		return runningOutputTruncationMarker + suffix
 	}
 
+	/// Whether a raw MCP result failed: `true` for an `Err` result, the reported
+	/// `isError` for an `Ok` one, and `nil` when neither says.
 	public static func mcpToolResultIsError(_ value: Any?) -> Bool? {
 		guard let result = value as? [String: Any] else { return nil }
 		if result["Err"] != nil {
@@ -142,6 +167,8 @@ extension CodexToolEventNormalizer {
 		return nil
 	}
 
+	/// The text blocks of an `Ok` MCP result, joined by newlines. Other kinds of
+	/// content are skipped. Returns `nil` for errors and blank text.
 	public static func textFromMCPToolResult(_ value: Any?) -> String? {
 		guard let result = value as? [String: Any],
 			let ok = result["Ok"] as? [String: Any] else {
@@ -164,6 +191,8 @@ extension CodexToolEventNormalizer {
 		return nil
 	}
 
+	/// Reads the process ID and any output from the text Codex returns for a
+	/// command that is still running. Returns `nil` when no session ID is given.
 	public static func parseExecCommandRunningOutput(raw: String) -> (processID: String, output: String?)? {
 		let normalized = raw.replacingOccurrences(of: "\r\n", with: "\n").replacingOccurrences(of: "\r", with: "\n")
 		guard let processRange = normalized.range(of: #"Process running with session ID\s+([0-9]+)"#, options: .regularExpression) else {
@@ -191,6 +220,11 @@ extension CodexToolEventNormalizer {
 		return CommandExecutionPayloadHelper.outputText(from: object)
 	}
 
+	/// Fills gaps in a completion payload with what was learned while running.
+	///
+	/// Values in `incoming` win. A missing command, process ID or output comes from
+	/// `existing`, and a command can also come from `argsJSON`. An `incoming` value
+	/// that isn't a command object is returned unchanged.
 	public static func mergeCommandExecutionCompletionPayload(
 		existing: String?,
 		incoming: String,
@@ -239,6 +273,10 @@ extension CodexToolEventNormalizer {
 		return CommandExecutionPayloadHelper.encodeJSONObject(incomingObject) ?? incoming
 	}
 
+	/// A command line for display, from a string, argument array or nested object.
+	///
+	/// Array elements are joined with spaces and not quoted, so don't execute the
+	/// result or split it back into arguments.
 	public static func commandFromCommandPayload(_ value: Any?) -> String? {
 		if let object = value as? [String: Any] {
 			for key in ["command", "cmd", "input", "text", "value", "argv", "args"] {
@@ -306,6 +344,7 @@ extension CodexToolEventNormalizer {
 		return nil
 	}
 
+	/// Sanitizes the output fields of a JSON object, or all of `raw` when it isn't one.
 	public static func sanitizedCommandExecutionResultJSON(_ raw: String) -> String {
 		guard var object = CodexJSONAccess.object(from: raw) else {
 			return sanitizeCommandOutput(raw)
@@ -321,6 +360,7 @@ extension CodexToolEventNormalizer {
 		CommandExecutionOutputSanitizer.sanitize(raw)
 	}
 
+	/// The fields that may hold command output, in order of preference.
 	public static let commandExecutionOutputKeys: [String] = [
 		"formattedOutput",
 		"formatted_output",
@@ -351,6 +391,11 @@ extension CodexToolEventNormalizer {
 		"timeout", "timed_out", "killed"
 	]
 
+	/// Whether a command payload describes a process that is still running.
+	///
+	/// A payload that isn't a command, or can't be decoded, returns `false`. That
+	/// alone doesn't mean it finished; see
+	/// ``commandExecutionResultIndicatesTerminal(raw:)``.
 	public static func commandExecutionResultIndicatesRunning(raw: String?) -> Bool {
 		guard let object = CodexJSONAccess.object(from: raw) else { return false }
 		guard commandExecutionObjectIsCommandLike(object) else { return false }
@@ -375,6 +420,8 @@ extension CodexToolEventNormalizer {
 		return false
 	}
 
+	/// Whether ``withCommandExecutionRunningStatus(raw:processID:appendOutput:)``
+	/// would add anything. Use it to skip rewriting an up-to-date payload.
 	public static func shouldPatchCommandExecutionRunningPayload(
 		raw: String?,
 		processID: String?,
@@ -412,6 +459,12 @@ extension CodexToolEventNormalizer {
 		return !commandExecutionRunningStatusWords.contains(statusWord)
 	}
 
+	/// Whether a command payload describes a finished process.
+	///
+	/// A negative exit code with a process ID isn't terminal, because some wrappers
+	/// report one while the process is running. Both this and
+	/// ``commandExecutionResultIndicatesRunning(raw:)`` can be `false` when the
+	/// payload doesn't say.
 	public static func commandExecutionResultIndicatesTerminal(raw: String?) -> Bool {
 		guard let object = CodexJSONAccess.object(from: raw) else { return false }
 		let exitCode = commandExecutionExitCode(from: object)
@@ -461,16 +514,21 @@ extension CodexToolEventNormalizer {
 			.lowercased()
 	}
 
+	/// Whether ``parseToolLifecycleEvent(method:params:)`` handles this method.
+	/// Matching ignores case and covers both `item/started` and
+	/// `codex/event/item_started` styles.
 	public static func isItemLifecycleNotificationMethod(_ method: String) -> Bool {
 		let lowerMethod = method.lowercased()
 		return isItemLifecycleStartedMethod(lowerMethod) || isItemLifecycleCompletedMethod(lowerMethod)
 	}
 
+	/// Pass an already lowercased method.
 	public static func isItemLifecycleStartedMethod(_ lowerMethod: String) -> Bool {
 		guard lowerMethod.contains("item/") || lowerMethod.contains("item_") else { return false }
 		return lowerMethod.hasSuffix("/started") || lowerMethod.hasSuffix("_started")
 	}
 
+	/// Pass an already lowercased method.
 	public static func isItemLifecycleCompletedMethod(_ lowerMethod: String) -> Bool {
 		guard lowerMethod.contains("item/") || lowerMethod.contains("item_") else { return false }
 		return lowerMethod.hasSuffix("/completed") || lowerMethod.hasSuffix("_completed")
@@ -482,6 +540,11 @@ extension CodexToolEventNormalizer {
 		withCommandExecutionTerminalCompletionStatus(raw: raw, status: "completed")
 	}
 
+	/// A copy of a command payload with a final status.
+	///
+	/// Alternative process ID and exit code spellings are unified, and a negative
+	/// exit code is removed. A payload that is empty or isn't a JSON object is
+	/// replaced by a minimal one, so its text is lost.
 	public static func withCommandExecutionTerminalCompletionStatus(raw: String?, status: String) -> String {
 		let normalizedStatus = status
 			.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -567,6 +630,8 @@ extension CodexToolEventNormalizer {
 		return applyPatchTerminalStatusWords.contains(status)
 	}
 
+	/// Reads a change's `kind`, sent as either a string or an object with a `type`.
+	/// A missing or unusable value is treated as `update`.
 	public static func normalizedApplyPatchKindAndMovePath(from raw: Any?) -> (kind: String, movePath: String?) {
 		if let raw = raw as? String {
 			return (raw.trimmingCharacters(in: .whitespacesAndNewlines).lowercased(), nil)
@@ -581,6 +646,16 @@ extension CodexToolEventNormalizer {
 		return ("update", nil)
 	}
 
+	/// Maps a file-change status to `running`, `success`, `declined`, `cancelled`
+	/// or `failed`.
+	///
+	/// An unrecognized status is kept, lowercased, with a `nil` error flag. A
+	/// declined or cancelled change counts as an error.
+	///
+	/// - Parameters:
+	///   - rawStatus: The status from the wire, if any.
+	///   - isCompletedLifecycle: Pass `true` for a completed notification, so that a
+	///     missing or stale running status means `success` instead of `running`.
 	public static func normalizedApplyPatchStatus(
 		from rawStatus: String?,
 		isCompletedLifecycle: Bool = false
@@ -607,6 +682,10 @@ extension CodexToolEventNormalizer {
 		}
 	}
 
+	/// Whether a finished command failed, or `nil` when neither value settles it.
+	///
+	/// The exit code is used only when the status isn't a recognized success or
+	/// failure word.
 	public static func commandExecutionEndIsError(exitCode: Int?, status: String?) -> Bool? {
 		let normalizedStatus = status?
 			.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -625,6 +704,8 @@ extension CodexToolEventNormalizer {
 		return nil
 	}
 
+	/// Lowercases a command status, mapping in-progress spellings to `running` and
+	/// `declined` to `failed`. Unrecognized words are kept.
 	public static func normalizedCommandExecutionStatusWord(_ rawStatus: String?) -> String? {
 		guard let rawStatus = rawStatus?
 			.trimmingCharacters(in: .whitespacesAndNewlines),
@@ -655,6 +736,7 @@ extension CodexToolEventNormalizer {
 		return nil
 	}
 
+	/// Whether a `write_stdin` call sends no characters and so only polls for output.
 	public static func writeStdinIsPoll(argsJSON: String?) -> Bool {
 		guard let object = CodexJSONAccess.object(from: argsJSON) else { return false }
 		if let chars = CodexJSONAccess.string(object, key: "chars") {
@@ -700,6 +782,7 @@ extension CodexToolEventNormalizer {
 		return object
 	}
 
+	/// The process ID as a string, whether Codex sent a string or a number.
 	public static func commandExecutionProcessID(from raw: String?) -> String? {
 		guard let object = CodexJSONAccess.object(from: raw) else { return nil }
 		for key in ["processId", "process_id"] {
@@ -713,6 +796,8 @@ extension CodexToolEventNormalizer {
 		return nil
 	}
 
+	/// The given ID followed by its other spelling, with or without `session:`.
+	/// Look up a process under each.
 	public static func canonicalCommandProcessIDs(for rawProcessID: String?) -> [String] {
 		guard let rawProcessID = rawProcessID?.trimmingCharacters(in: .whitespacesAndNewlines),
 			!rawProcessID.isEmpty else {
@@ -743,6 +828,7 @@ extension CodexToolEventNormalizer {
 	}
 }
 
+/// Turns raw terminal output into plain text for display.
 public enum CommandExecutionOutputSanitizer {
 	private static let escapeChar = "\u{001B}"
 	private static let csiRegex = try! NSRegularExpression(
@@ -762,6 +848,12 @@ public enum CommandExecutionOutputSanitizer {
 		options: []
 	)
 
+	/// Removes escape sequences and control characters, and applies backspaces.
+	/// Where a line contains carriage returns, only the text after the last one is
+	/// kept. Tabs and newlines are kept.
+	///
+	/// Sanitizing chunks separately can leave part of an escape sequence that spans
+	/// two of them.
 	public static func sanitize(_ raw: String) -> String {
 		guard !raw.isEmpty else { return raw }
 		guard requiresSanitization(raw) else { return raw }

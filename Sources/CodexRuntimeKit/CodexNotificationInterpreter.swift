@@ -5,7 +5,10 @@ import Foundation
 /// verbatim debug line the caller may log. At most one debug line is produced
 /// per decision (allow-lines always precede a final "keep" result).
 public struct CodexNotificationRoutingDecision: Sendable, Equatable {
+	/// Whether to ignore the notification: it belongs to another thread or turn, or can't be attributed.
 	public let shouldDrop: Bool
+	/// Why the notification was dropped or let through as an exception. It can
+	/// contain thread and turn IDs, so treat it as diagnostic data.
 	public let debugDescription: String?
 
 	public init(shouldDrop: Bool, debugDescription: String?) {
@@ -31,6 +34,10 @@ public enum CodexThreadGoalParseError: Error, Sendable, Equatable {
 public enum CodexNotificationInterpreter {
 	// MARK: - Envelope identifiers
 
+	/// The thread a notification names, or `nil` if it names none.
+	///
+	/// IDs may be strings or numbers, in the body or in a nested envelope. The
+	/// outermost match wins; see ``notificationEnvelopeDictionaries(from:)``.
 	public static func notificationThreadID(from params: [String: Any]) -> String? {
 		let threadIDKeys = ["threadId", "thread_id", "threadID", "conversationId", "conversation_id"]
 		for candidate in notificationEnvelopeDictionaries(from: params) {
@@ -52,6 +59,10 @@ public enum CodexNotificationInterpreter {
 		return nil
 	}
 
+	/// The turn a notification names, or `nil` if it names none.
+	///
+	/// For the older agent-message and task events, which have no turn field, the
+	/// top-level `id` is the turn ID.
 	public static func notificationTurnID(from params: [String: Any]) -> String? {
 		let turnIDKeys = ["turnId", "turn_id", "turnID"]
 		for candidate in notificationEnvelopeDictionaries(from: params) {
@@ -79,6 +90,11 @@ public enum CodexNotificationInterpreter {
 		return CodexJSONAccess.firstString(in: params, keys: ["id"])
 	}
 
+	/// The item a notification concerns, or `nil` if it names none.
+	///
+	/// The nested `item` is preferred over IDs beside it, and the top-level `id` is
+	/// the last resort. Numeric IDs are converted to strings here, but
+	/// ``CodexToolEventNormalizer`` accepts only string IDs.
 	public static func notificationItemID(from params: [String: Any]) -> String? {
 		let itemIDKeys = ["id", "itemId", "item_id", "itemID", "callId", "call_id", "invocationId", "invocation_id"]
 		for candidate in notificationEnvelopeDictionaries(from: params) {
@@ -111,6 +127,8 @@ public enum CodexNotificationInterpreter {
 		return CodexJSONAccess.stringScalarValue(from: params["id"])
 	}
 
+	/// The body followed by the envelopes nested in it, outermost first. ID lookups
+	/// search these in order.
 	public static func notificationEnvelopeDictionaries(from params: [String: Any]) -> [[String: Any]] {
 		var result: [[String: Any]] = [params]
 		let envelopeKeys = ["payload", "event", "request", "error", "msg"]
@@ -140,6 +158,11 @@ public enum CodexNotificationInterpreter {
 		return nil
 	}
 
+	/// The objects that might describe a tool, in the order parsers try them.
+	///
+	/// `item` comes first, then `msg`, `payload` and `event`, each preceded by its
+	/// own nested `item`. The body itself is last, for notifications that put tool
+	/// fields at the top level. Values that aren't objects are skipped.
 	public static func toolItemCandidates(fromParams params: [String: Any]) -> [[String: Any]] {
 		var candidates: [[String: Any]] = []
 		if let item = params["item"] as? [String: Any] {
@@ -252,6 +275,20 @@ public enum CodexNotificationInterpreter {
 
 	// MARK: - Routing decision
 
+	/// Decides whether a notification belongs to the session being shown.
+	///
+	/// A different thread ID always drops the notification. Otherwise, turn started
+	/// and completed notifications are kept. Any other turn or item notification is
+	/// dropped when it names a turn other than the ones known to be active, or when
+	/// it names no thread or turn and none is active. Commands and file changes that
+	/// carry an ID are exempt from both turn checks.
+	///
+	/// - Parameters:
+	///   - method: The notification's method.
+	///   - params: The decoded notification body.
+	///   - activeThreadID: The thread the caller is bound to.
+	///   - currentTurnID: The turn to compare with when `activeTurnIDs` is empty.
+	///   - activeTurnIDs: Every turn the caller considers in progress.
 	public static func routingDecision(
 		method: String,
 		params: [String: Any],
@@ -467,6 +504,15 @@ public enum CodexNotificationInterpreter {
 		)
 	}
 
+	/// Reads a notification as a sign that Codex is still working.
+	///
+	/// Use this for notifications that no other parser claims. An unrecognized turn
+	/// or item notification is reported as
+	/// ``CodexLivenessActivity/Kind/unknownScoped`` with its method and IDs, but not
+	/// its content, so keep `params` if you need the rest.
+	///
+	/// - Returns: `nil` for an unrecognized method that isn't scoped to a turn or
+	///   item, or that carries no ID.
 	public static func parseLivenessActivity(method: String, params: [String: Any]) -> CodexLivenessActivity? {
 		guard let kind = livenessActivityKind(for: method, params: params) else { return nil }
 		return CodexLivenessActivity(

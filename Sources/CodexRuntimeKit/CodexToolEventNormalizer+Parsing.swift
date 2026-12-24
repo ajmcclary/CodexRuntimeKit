@@ -10,11 +10,34 @@ import Foundation
 // port, and debug logging riding the injected debugLog closure.
 
 extension CodexToolEventNormalizer {
+	/// A tool event reduced to one shape, whichever notification carried it.
+	///
+	/// After deduplication, map it to ``CodexRuntimeEvent/toolCall(name:invocationID:argsJSON:)``
+	/// or ``CodexRuntimeEvent/toolResult(name:invocationID:argsJSON:resultJSON:isError:)``;
+	/// unlike this type, that one is `Sendable`.
+	///
+	/// - `name` is `bash`, `search` or `apply_patch` for recognized built-ins,
+	///   `mcp__<server>__<tool>` for the host's own MCP tools, and otherwise the
+	///   name Codex sent.
+	/// - `invocationID` pairs a result with its call. It is `nil` when the item had
+	///   no string ID.
+	/// - `argsJSON` and `resultJSON` are usually JSON, but a string sent by Codex
+	///   passes through as is. Be ready for text that doesn't decode.
+	/// - `dedupKey` identifies the item, not the phase. See
+	///   ``CodexToolEventNormalizer/markToolEventEmitted(key:)``.
 	public enum ToolLifecycleEvent {
+		/// A tool started. `argsJSON` is `nil` when no usable arguments were present.
 		case call(name: String, invocationID: UUID?, argsJSON: String?, dedupKey: String)
+		/// A tool finished, or a file change reported more output.
+		///
+		/// `isError` is `nil` when the outcome is unknown; that is neither success
+		/// nor failure. A completed command or file change that reports no status
+		/// or exit code currently yields `false`, so `false` isn't proof that Codex
+		/// reported success.
 		case result(name: String, invocationID: UUID?, argsJSON: String?, resultJSON: String, isError: Bool?, dedupKey: String)
 	}
 
+	/// A command start from the raw `exec_command_begin` event.
 	public struct ExecCommandBeginEvent {
 		public let invocationID: UUID?
 		public let argsJSON: String?
@@ -22,6 +45,11 @@ extension CodexToolEventNormalizer {
 		public let dedupKey: String
 	}
 
+	/// A command completion from the raw `exec_command_end` event.
+	///
+	/// `resultJSON` is a `commandExecution` object. Its `durationMs`, when present,
+	/// is in milliseconds. `isError` is `nil` when neither the status nor an exit
+	/// code settles the outcome.
 	public struct ExecCommandEndEvent {
 		public let invocationID: UUID?
 		public let argsJSON: String?
@@ -31,6 +59,32 @@ extension CodexToolEventNormalizer {
 		public let dedupKey: String
 	}
 
+	/// Turns an item started or completed notification into a tool event.
+	///
+	/// `params` is the decoded notification body. This type doesn't read the
+	/// transport or check routing, so consult
+	/// ``CodexNotificationInterpreter/routingDecision(method:params:activeThreadID:currentTurnID:activeTurnIDs:)``
+	/// first. Call this once per notification, because parsing updates
+	/// file-change and command-family state.
+	///
+	/// The item is looked up as ``toolItemCandidates(from:)`` describes. Its ID is
+	/// the first nonempty string among `id`, `itemId`, `callId`, `invocationId`
+	/// and, except for commands, `toolCallId`, including their snake-case
+	/// spellings. File changes accept only `id` and `itemId`, and require one.
+	///
+	/// An optional field that is missing or has an unusable shape doesn't reject
+	/// the event: the next alternative spelling is tried, then the field is left
+	/// out. An unknown tool that has a name keeps that name, and with no separate
+	/// result field its completion carries the whole item as `resultJSON`.
+	///
+	/// - Returns: `nil` when there is nothing to emit. That covers methods other
+	///   than item started or completed, items with neither a recognized kind nor
+	///   a tool name, commands already tracked through raw events, and
+	///   `mcpToolCall` items, which are reported by
+	///   ``parseRawMCPToolLifecycleEvent(method:params:)`` instead. Because `nil`
+	///   doesn't mean malformed, try
+	///   ``CodexNotificationInterpreter/parseLivenessActivity(method:params:)``
+	///   before ignoring the notification.
 	public func parseToolLifecycleEvent(method: String, params: [String: Any]) -> ToolLifecycleEvent? {
 		let lowerMethod = method.lowercased()
 		let isStarted = Self.isItemLifecycleStartedMethod(lowerMethod)
@@ -122,6 +176,15 @@ extension CodexToolEventNormalizer {
 		return nil
 	}
 
+	/// Adds a file-change output delta to the item's stream and returns the
+	/// updated running result.
+	///
+	/// The result holds all output so far, not just the delta, so replace the
+	/// previous one. A delta without usable text still returns the current state.
+	///
+	/// - Returns: An `apply_patch` ``ToolLifecycleEvent/result(name:invocationID:argsJSON:resultJSON:isError:dedupKey:)``
+	///   whose status is `running`, or `nil` when the item ID is missing or the
+	///   file change has already completed.
 	public func parseFileChangeOutputDeltaEvent(params: [String: Any]) -> ToolLifecycleEvent? {
 		let message = (params["msg"] as? [String: Any]) ?? params
 		guard let itemID = stringValue(from: message, keys: ["itemId", "item_id", "id"]),
@@ -179,6 +242,11 @@ extension CodexToolEventNormalizer {
 		)
 	}
 
+	/// Turns a `codex/event/mcp_tool_call_begin` or `…_end` notification into a
+	/// tool event.
+	///
+	/// - Returns: `nil` for any other method, or when the call ID or tool name is
+	///   missing. A missing or unencodable result becomes an empty JSON object.
 	public func parseRawMCPToolLifecycleEvent(
 		method: String,
 		params: [String: Any]
@@ -232,6 +300,12 @@ extension CodexToolEventNormalizer {
 		)
 	}
 
+	/// Parses the body of a raw `exec_command_begin` event.
+	///
+	/// The caller selects the method and first checks
+	/// ``shouldAcceptCommandExecutionEvent(itemID:family:now:)`` with `.raw`.
+	///
+	/// - Returns: `nil` when no string call ID is present.
 	public func parseExecCommandBeginEvent(params: [String: Any]) -> ExecCommandBeginEvent? {
 		let message = (params["msg"] as? [String: Any]) ?? params
 		guard let callID = stringValue(from: message, keys: ["call_id", "callId", "itemId", "item_id", "id"]),
@@ -246,6 +320,13 @@ extension CodexToolEventNormalizer {
 		)
 	}
 
+	/// Parses the body of a raw `exec_command_output_delta` event.
+	///
+	/// `chunk` is decoded as Base64 UTF-8 text when possible and otherwise used
+	/// as is; plain text fields are the fallback. Whitespace-only output leaves
+	/// ``CodexCommandExecutionRunningUpdate/appendedOutput`` `nil`.
+	///
+	/// - Returns: `nil` when no string call ID is present.
 	public func parseExecCommandOutputDeltaUpdate(params: [String: Any]) -> CodexCommandExecutionRunningUpdate? {
 		let message = (params["msg"] as? [String: Any]) ?? params
 		guard let callID = stringValue(from: message, keys: ["call_id", "callId", "itemId", "item_id", "id"]),
@@ -264,6 +345,13 @@ extension CodexToolEventNormalizer {
 		)
 	}
 
+	/// Parses the body of a raw `exec_command_end` event.
+	///
+	/// An explicit status is kept. Without one, an exit code of zero means
+	/// `completed`, any other means `failed`, and no exit code means `finished`
+	/// with an unknown outcome. Negative exit codes aren't copied to the result.
+	///
+	/// - Returns: `nil` when no string call ID is present.
 	public func parseExecCommandEndEvent(params: [String: Any]) -> ExecCommandEndEvent? {
 		let message = (params["msg"] as? [String: Any]) ?? params
 		guard let callID = stringValue(from: message, keys: ["call_id", "callId", "itemId", "item_id", "id"]),
@@ -338,6 +426,14 @@ extension CodexToolEventNormalizer {
 		)
 	}
 
+	/// Collects a running-command update from an `item/*` or process
+	/// notification, taking each field from the first candidate that has it.
+	///
+	/// - Parameters:
+	///   - params: The decoded notification body.
+	///   - outputKeys: The fields that may hold output, in order of preference.
+	/// - Returns: `nil` when there is neither an item ID nor a process ID to match
+	///   the update to a command.
 	public func parseCommandExecutionRunningUpdateFromNotification(
 		params: [String: Any],
 		outputKeys: [String]
@@ -388,6 +484,8 @@ extension CodexToolEventNormalizer {
 		)
 	}
 
+	/// The item ID to pass to ``shouldAcceptCommandExecutionEvent(itemID:family:now:)``,
+	/// or `nil` when the notification has no string ID.
 	public func commandExecutionItemID(from params: [String: Any]) -> String? {
 		for candidate in toolItemCandidates(from: params) {
 			if let itemID = stringValue(from: candidate, keys: [
@@ -399,6 +497,10 @@ extension CodexToolEventNormalizer {
 		return nil
 	}
 
+	/// Converts an item ID to the UUID that pairs a call with its result.
+	///
+	/// A UUID string is parsed. Any other nonblank string, such as `call_…`, maps
+	/// to the same synthetic UUID every time, so pairing needs no stored state.
 	public func invocationID(from rawItemID: String?) -> UUID? {
 		guard let raw = rawItemID?.trimmingCharacters(in: .whitespacesAndNewlines), !raw.isEmpty else {
 			return nil
@@ -437,10 +539,17 @@ extension CodexToolEventNormalizer {
 		))
 	}
 
+	/// See ``CodexNotificationInterpreter/toolItemCandidates(fromParams:)``.
 	public func toolItemCandidates(from params: [String: Any]) -> [[String: Any]] {
 		CodexNotificationInterpreter.toolItemCandidates(fromParams: params)
 	}
 
+	/// The display name for an item, as described by ``ToolLifecycleEvent``.
+	///
+	/// An explicit name wins over the item's type. The type is consulted only
+	/// when there is no name.
+	///
+	/// - Returns: `nil` when neither identifies a tool.
 	public func normalizedToolName(from candidate: [String: Any]) -> String? {
 		let explicitName = stringValue(from: candidate, keys: [
 			"name", "toolName", "tool_name", "functionName", "function_name", "callName", "call_name"
@@ -482,6 +591,11 @@ extension CodexToolEventNormalizer {
 		return nil
 	}
 
+	/// The item's arguments, from the first usable of `arguments`, `args`,
+	/// `input`, `parameters` and `params`, then a command, then a search query.
+	///
+	/// A string is returned unchanged. A value that is neither a string, an array
+	/// nor an object is skipped.
 	public func toolArgsJSON(from candidate: [String: Any]) -> String? {
 		for key in ["arguments", "args", "input", "parameters", "params"] {
 			if let value = candidate[key], let json = jsonString(from: value), !json.isEmpty {
@@ -505,6 +619,10 @@ extension CodexToolEventNormalizer {
 		return nil
 	}
 
+	/// The item's result, from the first usable of `result`, `output`,
+	/// `response` and `content`, then `text` or `message`, then `error`.
+	///
+	/// A string is returned unchanged, so the value isn't necessarily JSON.
 	public func toolResultJSON(from candidate: [String: Any]) -> String? {
 		for key in ["result", "output", "response", "content"] {
 			if let value = candidate[key], let json = jsonString(from: value), !json.isEmpty {
@@ -520,6 +638,11 @@ extension CodexToolEventNormalizer {
 		return nil
 	}
 
+	/// Whether a completed item failed, or `nil` when it doesn't say.
+	///
+	/// A nonnegative exit code decides first, then an explicit `isError`, then a
+	/// recognized status. A negative exit code on a command yields `nil`, because
+	/// command wrappers report one even when the output is usable.
 	public func toolIsError(from candidate: [String: Any]) -> Bool? {
 		let typeRaw = normalizedTypeString(from: candidate)
 		let debugToolName = normalizedToolName(from: candidate) ?? "unknown"
@@ -565,6 +688,7 @@ extension CodexToolEventNormalizer {
 		return nil
 	}
 
+	/// The first nonempty string among `keys`. Other types aren't converted.
 	public func stringValue(from candidate: [String: Any], keys: [String]) -> String? {
 		for key in keys {
 			if let value = candidate[key] as? String, !value.isEmpty {
@@ -574,6 +698,7 @@ extension CodexToolEventNormalizer {
 		return nil
 	}
 
+	/// The first Boolean among `keys`. Strings aren't converted.
 	public func boolValue(from candidate: [String: Any], keys: [String]) -> Bool? {
 		for key in keys {
 			if let value = candidate[key] as? Bool {
