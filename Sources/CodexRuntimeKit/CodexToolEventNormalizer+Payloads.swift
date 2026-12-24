@@ -617,7 +617,9 @@ extension CodexToolEventNormalizer {
 		case "failed", "error", "cancelled", "canceled":
 			return true
 		case "ok", "success", "succeeded", "complete", "completed":
-			return false
+			// "Completed" can mean only that the process ended, so a positive exit
+			// code still counts. Wrappers report negative codes for usable results.
+			return (exitCode ?? 0) > 0
 		default:
 			break
 		}
