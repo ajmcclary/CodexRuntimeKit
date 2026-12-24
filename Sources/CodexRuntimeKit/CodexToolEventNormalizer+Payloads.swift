@@ -684,8 +684,8 @@ extension CodexToolEventNormalizer {
 
 	/// Whether a finished command failed, or `nil` when neither value settles it.
 	///
-	/// The exit code is used only when the status isn't a recognized success or
-	/// failure word.
+	/// A recognized failure status always means failure. When the status isn't
+	/// recognized, any nonzero exit code means failure.
 	public static func commandExecutionEndIsError(exitCode: Int?, status: String?) -> Bool? {
 		let normalizedStatus = status?
 			.trimmingCharacters(in: .whitespacesAndNewlines)
