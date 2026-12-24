@@ -34,18 +34,22 @@ public enum CodexNotificationInterpreter {
 	public static func notificationThreadID(from params: [String: Any]) -> String? {
 		let threadIDKeys = ["threadId", "thread_id", "threadID", "conversationId", "conversation_id"]
 		for candidate in notificationEnvelopeDictionaries(from: params) {
-			if let threadID = CodexJSONAccess.firstString(in: candidate, keys: threadIDKeys) {
+			if let threadID = ownString(in: candidate, keys: threadIDKeys) {
 				return threadID
 			}
 			if let threadID = CodexJSONAccess.stringScalarValue(from: candidate["thread"]) {
 				return threadID
 			}
 			if let turn = candidate["turn"] as? [String: Any],
-				let threadID = CodexJSONAccess.firstString(in: turn, keys: threadIDKeys) {
+				let threadID = ownString(in: turn, keys: threadIDKeys) {
 				return threadID
 			}
 			if let thread = candidate["thread"] as? [String: Any],
-				let threadID = CodexJSONAccess.firstString(in: thread, keys: ["id"] + threadIDKeys) {
+				let threadID = ownString(in: thread, keys: ["id"] + threadIDKeys) {
+				return threadID
+			}
+			if let item = candidate["item"] as? [String: Any],
+				let threadID = ownString(in: item, keys: threadIDKeys) {
 				return threadID
 			}
 		}
@@ -55,14 +59,18 @@ public enum CodexNotificationInterpreter {
 	public static func notificationTurnID(from params: [String: Any]) -> String? {
 		let turnIDKeys = ["turnId", "turn_id", "turnID"]
 		for candidate in notificationEnvelopeDictionaries(from: params) {
-			if let turnID = CodexJSONAccess.firstString(in: candidate, keys: turnIDKeys) {
+			if let turnID = ownString(in: candidate, keys: turnIDKeys) {
 				return turnID
 			}
 			if let turnID = CodexJSONAccess.stringScalarValue(from: candidate["turn"]) {
 				return turnID
 			}
 			if let turn = candidate["turn"] as? [String: Any],
-				let turnID = CodexJSONAccess.firstString(in: turn, keys: ["id"] + turnIDKeys) {
+				let turnID = ownString(in: turn, keys: ["id"] + turnIDKeys) {
+				return turnID
+			}
+			if let item = candidate["item"] as? [String: Any],
+				let turnID = ownString(in: item, keys: turnIDKeys) {
 				return turnID
 			}
 		}
@@ -125,6 +133,13 @@ public enum CodexNotificationInterpreter {
 			}
 		}
 		return result
+	}
+
+	/// The first match among the object's own fields. Doesn't search nested
+	/// objects, because tool arguments can hold unrelated IDs.
+	private static func ownString(in object: [String: Any], keys: [String]) -> String? {
+		let scalars = object.filter { !($0.value is [String: Any]) && !($0.value is [Any]) }
+		return CodexJSONAccess.firstString(in: scalars, keys: keys)
 	}
 
 	public static func assistantMessageText(from params: [String: Any]) -> String? {
