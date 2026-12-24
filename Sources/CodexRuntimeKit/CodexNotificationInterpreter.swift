@@ -419,11 +419,7 @@ public enum CodexNotificationInterpreter {
 			return true
 		}
 
-		let toolName = CodexJSONAccess.firstString(
-			in: candidate,
-			keys: ["name", "toolName", "tool_name", "functionName", "function_name", "callName", "call_name"]
-		)
-		if normalizedExternalToolName(toolName) == "bash" {
+		if normalizedExternalToolName(itemToolName(from: candidate)) == "bash" {
 			return true
 		}
 		return false
@@ -434,6 +430,30 @@ public enum CodexNotificationInterpreter {
 			.trimmingCharacters(in: .whitespacesAndNewlines)
 			.lowercased() ?? ""
 		return typeRaw.contains("filechange") || typeRaw.contains("file_change")
+	}
+
+	/// The tool name of the candidate, or of an item in one of its envelopes.
+	/// Doesn't search further, because tool arguments can hold an unrelated `name`.
+	private static func itemToolName(from candidate: [String: Any]) -> String? {
+		func ownName(_ object: [String: Any]) -> String? {
+			let scalars = object.filter { !($0.value is [String: Any]) && !($0.value is [Any]) }
+			return CodexJSONAccess.firstString(
+				in: scalars,
+				keys: ["name", "toolName", "tool_name", "functionName", "function_name", "callName", "call_name"]
+			)
+		}
+		if let name = ownName(candidate) {
+			return name
+		}
+		for envelope in notificationEnvelopeDictionaries(from: candidate) {
+			if let item = envelope["item"] as? [String: Any], let name = ownName(item) {
+				return name
+			}
+			if let name = ownName(envelope) {
+				return name
+			}
+		}
+		return nil
 	}
 
 	// MARK: - Errors and liveness
