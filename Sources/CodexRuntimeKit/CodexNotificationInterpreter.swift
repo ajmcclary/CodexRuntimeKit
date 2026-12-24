@@ -36,8 +36,8 @@ public enum CodexNotificationInterpreter {
 
 	/// The thread a notification names, or `nil` if it names none.
 	///
-	/// IDs may be strings or numbers, in the body or in a nested envelope. The
-	/// outermost match wins; see ``notificationEnvelopeDictionaries(from:)``.
+	/// IDs may be strings or numbers, in the body or in a nested envelope. A
+	/// `threadId` at the top level of the body always wins.
 	public static func notificationThreadID(from params: [String: Any]) -> String? {
 		let threadIDKeys = ["threadId", "thread_id", "threadID", "conversationId", "conversation_id"]
 		for candidate in notificationEnvelopeDictionaries(from: params) {
