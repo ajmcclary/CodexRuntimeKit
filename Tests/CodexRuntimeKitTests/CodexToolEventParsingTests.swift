@@ -122,6 +122,26 @@ final class CodexToolEventParsingTests: XCTestCase {
 		XCTAssertEqual(result?["durationMs"] as? Int, Int.max)
 	}
 
+	func testRunningStatusDoesNotTreatEmptyObjectAsOutput() throws {
+		let empty = CodexToolEventNormalizer.withCommandExecutionRunningStatus(
+			raw: " {} ", processID: nil, appendOutput: nil
+		)
+		let emptyObject = try XCTUnwrap(CodexJSONAccess.object(from: empty))
+		XCTAssertNil(emptyObject["aggregatedOutput"])
+		XCTAssertEqual(emptyObject["status"] as? String, "running")
+
+		let appended = CodexToolEventNormalizer.withCommandExecutionRunningStatus(
+			raw: "{}", processID: nil, appendOutput: "building"
+		)
+		XCTAssertEqual(CodexToolEventNormalizer.commandExecutionOutputText(from: appended), "building")
+
+		// Text that isn't a JSON object is still kept as output.
+		let text = CodexToolEventNormalizer.withCommandExecutionRunningStatus(
+			raw: "building", processID: nil, appendOutput: nil
+		)
+		XCTAssertEqual(CodexToolEventNormalizer.commandExecutionOutputText(from: text), "building")
+	}
+
 	func testInvocationIDIsDeterministicForNonUUIDItemIDs() {
 		let normalizer = makeNormalizer()
 		let a = normalizer.invocationID(from: "call_abc123")
