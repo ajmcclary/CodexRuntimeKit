@@ -18,7 +18,9 @@ extension CodexToolEventNormalizer {
 		public static func seedAggregatedOutputIfNeeded(object: inout [String: Any], raw: String?) {
 			guard object.isEmpty,
 				let raw = raw?.trimmingCharacters(in: .whitespacesAndNewlines),
-				!raw.isEmpty else { return }
+				!raw.isEmpty,
+				// An empty JSON object is an empty payload, not output text.
+				CodexJSONAccess.object(from: raw) == nil else { return }
 			let sanitizedRaw = CodexToolEventNormalizer.sanitizeCommandOutput(raw)
 			guard !sanitizedRaw.isEmpty else { return }
 			object["aggregatedOutput"] = sanitizedRaw
