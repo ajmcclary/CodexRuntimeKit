@@ -106,6 +106,35 @@ final class CodexToolEventParsingTests: XCTestCase {
 		XCTAssertEqual(endEvent?.dedupKey, "call-9")
 	}
 
+	func testPositiveExitCodeOverridesSuccessStatus() {
+		let normalizer = makeNormalizer()
+		let item: [String: Any] = [
+			"id": "item-1", "type": "commandExecution", "status": "completed", "exitCode": 1
+		]
+		guard case .result(_, _, _, _, let isError, _)? = normalizer.parseToolLifecycleEvent(
+			method: "item/completed", params: ["item": item]
+		) else {
+			return XCTFail("expected result event")
+		}
+		XCTAssertEqual(isError, true)
+		XCTAssertEqual(isError, normalizer.toolIsError(from: item))
+
+		let end = normalizer.parseExecCommandEndEvent(params: [
+			"msg": ["call_id": "call-1", "status": "completed", "exit_code": 1]
+		])
+		XCTAssertEqual(end?.isError, true)
+	}
+
+	func testSuccessStatusWithoutPositiveExitCodeIsNotAnError() {
+		// Command wrappers can report -1 even when the command succeeded.
+		for exitCode in [nil, 0, -1] {
+			XCTAssertEqual(
+				CodexToolEventNormalizer.commandExecutionEndIsError(exitCode: exitCode, status: "completed"),
+				false
+			)
+		}
+	}
+
 	func testExecCommandEndEventSaturatesHugeDurationInsteadOfOverflowing() {
 		let normalizer = makeNormalizer()
 		let end: [String: Any] = [
