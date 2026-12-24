@@ -411,10 +411,29 @@ public enum CodexNotificationInterpreter {
 		return false
 	}
 
+	/// The type of the candidate, or of an item in one of its envelopes. Doesn't
+	/// search further, because tool arguments can hold an unrelated `type`.
+	private static func itemTypeString(from candidate: [String: Any]) -> String {
+		func ownType(_ object: [String: Any]) -> String? {
+			let scalars = object.filter { !($0.value is [String: Any]) && !($0.value is [Any]) }
+			return CodexJSONAccess.firstString(in: scalars, keys: ["type", "itemType", "item_type"])
+		}
+		if let type = ownType(candidate) {
+			return type.lowercased()
+		}
+		for envelope in notificationEnvelopeDictionaries(from: candidate) {
+			if let item = envelope["item"] as? [String: Any], let type = ownType(item) {
+				return type.lowercased()
+			}
+			if let type = ownType(envelope) {
+				return type.lowercased()
+			}
+		}
+		return ""
+	}
+
 	public static func candidateLooksLikeCommandExecution(_ candidate: [String: Any]) -> Bool {
-		let typeRaw = CodexJSONAccess.firstString(in: candidate, keys: ["type", "itemType", "item_type"])?
-			.trimmingCharacters(in: .whitespacesAndNewlines)
-			.lowercased() ?? ""
+		let typeRaw = itemTypeString(from: candidate)
 		if typeRaw.contains("commandexecution") || typeRaw.contains("command_execution") {
 			return true
 		}
@@ -430,9 +449,7 @@ public enum CodexNotificationInterpreter {
 	}
 
 	public static func candidateLooksLikeFileChange(_ candidate: [String: Any]) -> Bool {
-		let typeRaw = CodexJSONAccess.firstString(in: candidate, keys: ["type", "itemType", "item_type"])?
-			.trimmingCharacters(in: .whitespacesAndNewlines)
-			.lowercased() ?? ""
+		let typeRaw = itemTypeString(from: candidate)
 		return typeRaw.contains("filechange") || typeRaw.contains("file_change")
 	}
 
