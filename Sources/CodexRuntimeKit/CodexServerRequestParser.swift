@@ -136,6 +136,82 @@ public enum CodexServerRequestParser {
 			questions: parsedQuestions
 		)
 	}
+
+	// MARK: - Approval fields
+
+	/// The objects that hold an approval's fields: the request body, its
+	/// envelopes, and an `item` directly inside one, outermost first. Nothing
+	/// deeper is part of the request.
+	private static func approvalObjects(in params: [String: Any]) -> [[String: Any]] {
+		CodexNotificationInterpreter.notificationEnvelopeDictionaries(from: params).flatMap { envelope in
+			[envelope] + [envelope["item"] as? [String: Any]].compactMap { $0 }
+		}
+	}
+
+	private static func approvalFields(_ object: [String: Any], keys: [String]) -> [String: Any] {
+		let normalizedKeys = Set(keys.map(CodexJSONAccess.normalizeApprovalKey))
+		return object.filter { normalizedKeys.contains(CodexJSONAccess.normalizeApprovalKey($0.key)) }
+	}
+
+	/// Every value the object has for `keys`, in the order of `keys`.
+	private static func approvalValues(_ object: [String: Any], keys: [String]) -> [Any] {
+		keys.flatMap { key in
+			approvalFields(object, keys: [key]).sorted { $0.key < $1.key }.map(\.value)
+		}
+	}
+
+	/// The value as text, or `nil` when it isn't text, a number or a list of strings.
+	private static func approvalText(_ value: Any) -> String? {
+		CodexJSONAccess.stringScalarValue(from: value)
+	}
+
+	private static func approvalString(in params: [String: Any], keys: [String]) -> String? {
+		for object in approvalObjects(in: params) {
+			let usable = approvalFields(object, keys: keys).filter { approvalText($0.value) != nil }
+			if let value = CodexJSONAccess.firstString(in: usable, keys: keys) {
+				return value
+			}
+		}
+		return nil
+	}
+
+	private static func approvalJSON(in params: [String: Any], keys: [String]) -> String? {
+		for object in approvalObjects(in: params) {
+			if let value = CodexJSONAccess.firstJSONString(in: approvalFields(object, keys: keys), keys: keys) {
+				return value
+			}
+		}
+		return nil
+	}
+
+	/// The command as text. One in an unexpected shape is returned as JSON
+	/// instead of being replaced by another field.
+	private static func approvalCommand(in params: [String: Any]) -> String? {
+		let keys = ["command", "cmd", "rawCommand", "shellCommand", "argv", "args", "exec", "script"]
+		for object in approvalObjects(in: params) {
+			for value in approvalValues(object, keys: keys) {
+				if let text = approvalText(value) {
+					return text
+				}
+				let isEmpty = value is NSNull || value is String || (value as? [String])?.allSatisfy {
+					$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+				} == true
+				if !isEmpty {
+					return CodexJSONAccess.encodeJSONObjectString(value) ?? String(describing: value)
+				}
+			}
+		}
+		return nil
+	}
+
+	/// The outermost `permissions` value, or `nil` if it isn't an object. A later
+	/// one is never used in its place.
+	private static func approvalPermissions(in params: [String: Any]) -> [String: Any]? {
+		approvalObjects(in: params).lazy
+			.compactMap { approvalValues($0, keys: ["permissions"]).first }
+			.first as? [String: Any]
+	}
+
 	public static func parsePermissionsRequest(
 		requestID: CodexAppServerRequestID,
 		method: String,
@@ -155,16 +231,16 @@ public enum CodexServerRequestParser {
 			!turnID.isEmpty,
 			let itemID = CodexNotificationInterpreter.notificationItemID(from: params),
 			!itemID.isEmpty,
-			let cwd = CodexJSONAccess.firstString(in: params, keys: ["cwd"]),
+			let cwd = approvalString(in: params, keys: ["cwd"]),
 			!cwd.isEmpty,
-			let permissionsObject = CodexJSONAccess.firstJSONObject(in: params, keys: ["permissions"]),
+			let permissionsObject = approvalPermissions(in: params),
 			!permissionsObject.isEmpty,
 			let permissionsJSON = CodexJSONAccess.encodeJSONObjectString(permissionsObject)
 		else {
 			return nil
 		}
 
-		let reason = CodexJSONAccess.firstString(in: params, keys: ["reason"])
+		let reason = approvalString(in: params, keys: ["reason"])
 		let permissionsID = AgentPermissionsRequest.stableID(
 			requestID: requestID,
 			method: method,
@@ -238,25 +314,18 @@ public enum CodexServerRequestParser {
 			?? "item:\(requestID.displayValue)"
 		let stableTurnID = explicitTurnID ?? "turn:\(requestID.displayValue)"
 
-		let reason = CodexJSONAccess.firstString(in: params, keys: ["reason", "message", "prompt", "description"])
-		let command = CodexJSONAccess.firstString(
-			in: params,
-			keys: ["command", "cmd", "rawCommand", "raw_command", "shellCommand", "shell_command"]
-		)
-		?? CodexJSONAccess.firstString(
-			in: params,
-			keys: ["argv", "args", "exec", "script"]
-		)
-		let cwd = CodexJSONAccess.firstString(
+		let reason = approvalString(in: params, keys: ["reason", "message", "prompt", "description"])
+		let command = approvalCommand(in: params)
+		let cwd = approvalString(
 			in: params,
 			keys: ["cwd", "workingDirectory", "working_directory", "workdir", "directory"]
 		)
-		let grantRoot = CodexJSONAccess.firstString(in: params, keys: ["grantRoot", "grant_root"])
-		let proposedExecpolicyAmendmentJSON = CodexJSONAccess.firstJSONString(
+		let grantRoot = approvalString(in: params, keys: ["grantRoot", "grant_root"])
+		let proposedExecpolicyAmendmentJSON = approvalJSON(
 			in: params,
 			keys: ["proposedExecpolicyAmendment", "proposed_execpolicy_amendment", "execpolicyAmendment", "execpolicy_amendment"]
 		)
-		let commandActionsJSON = CodexJSONAccess.firstJSONString(
+		let commandActionsJSON = approvalJSON(
 			in: params,
 			keys: ["commandActions", "command_actions", "actions"]
 		)
